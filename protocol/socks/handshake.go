@@ -1,9 +1,12 @@
 package socks
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 
@@ -83,14 +86,28 @@ func ClientHandshake5(conn io.ReadWriter, command byte, destination M.Socksaddr,
 	if err != nil {
 		return socks5.Response{}, err
 	}
-	response, err := socks5.ReadResponse(conn)
+	finishData := make([]byte, 2048)
+	n, err := conn.Read(finishData)
+	if err != nil {
+		return socks5.Response{}, err
+	}
+	reader := bufio.NewReader(bytes.NewReader(finishData[:n]))
+	response, err := socks5.ReadResponse(reader)
 	if err != nil {
 		return socks5.Response{}, err
 	}
 	if response.ReplyCode != socks5.ReplyCodeSuccess {
 		err = E.New("socks5: request rejected, code=", response.ReplyCode)
+		return socks5.Response{}, err
 	}
-	return response, err
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		return response, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return socks5.Response{}, E.New("socks5: request rejected, code=", resp.StatusCode)
+	}
+	return response, nil
 }
 
 func HandleConnection(ctx context.Context, conn net.Conn, authenticator auth.Authenticator, handler Handler, metadata M.Metadata) error {
