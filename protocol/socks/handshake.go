@@ -9,6 +9,8 @@ import (
 
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/auth"
+	"github.com/sagernet/sing/common/buf"
+	"github.com/sagernet/sing/common/bufio"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -208,17 +210,21 @@ func HandleConnection0(ctx context.Context, conn net.Conn, version byte, authent
 				return err
 			}
 			metadata.Protocol = "socks5"
-			metadata.Destination = request.Destination
-			var innerError error
-			done := make(chan struct{})
+			associatePacketConn := NewAssociatePacketConn(udpConn, request.Destination, conn)
 			go func() {
-				defer conn.Close()
-				innerError = handler.NewPacketConnection(ctx, NewAssociatePacketConn(udpConn, request.Destination, conn), metadata)
-				close(done)
+				io.Copy(io.Discard, conn)
+				associatePacketConn.Close()
 			}()
-			err = common.Error(io.Copy(io.Discard, conn))
-			<-done
-			return E.Errors(innerError, err)
+			firstPacket := buf.NewPacket()
+			var destination M.Socksaddr
+			destination, err = associatePacketConn.ReadPacket(firstPacket)
+			if err != nil {
+				firstPacket.Release()
+				return E.Cause(err, "socks5: read first udp packet")
+			}
+			metadata.Destination = destination
+			cachedConn := bufio.NewCachedPacketConn(associatePacketConn, firstPacket, destination)
+			return handler.NewPacketConnection(ctx, cachedConn, metadata)
 		default:
 			err = socks5.WriteResponse(conn, socks5.Response{
 				ReplyCode: socks5.ReplyCodeUnsupported,
