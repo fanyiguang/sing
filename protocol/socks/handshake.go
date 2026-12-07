@@ -230,6 +230,7 @@ func HandleConnection0(ctx context.Context, conn net.Conn, version byte, authent
 				firstPacket.Release()
 				return E.Cause(err, "socks5: read first udp packet")
 			}
+			metadata.Source = associatePacketConn.remoteAddr.Unwrap()
 			metadata.Destination = destination
 			cachedConn := bufio.NewCachedPacketConn(associatePacketConn, firstPacket, destination)
 			return handler.NewPacketConnection(ctx, cachedConn, metadata)
