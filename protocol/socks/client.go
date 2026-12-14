@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/sagernet/sing/common/bufio"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -14,6 +15,19 @@ import (
 	"github.com/sagernet/sing/protocol/socks/socks4"
 	"github.com/sagernet/sing/protocol/socks/socks5"
 )
+
+// 握手阶段不响应 ctx 取消，代理接受连接后不回包会一直阻塞，所以给握手设截止时间。
+const handshakeTimeout = 30 * time.Second
+
+// setHandshakeDeadline 设置握手截止时间（ctx 更早到期时以 ctx 为准），返回的函数用于清除它。
+func setHandshakeDeadline(ctx context.Context, conn net.Conn) func() {
+	deadline := time.Now().Add(handshakeTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	_ = conn.SetDeadline(deadline)
+	return func() { _ = conn.SetDeadline(time.Time{}) }
+}
 
 type Version uint8
 
@@ -124,6 +138,7 @@ func (c *Client) DialContext(ctx context.Context, network string, address M.Sock
 	if err != nil {
 		return nil, err
 	}
+	defer setHandshakeDeadline(ctx, tcpConn)()
 	if c.version == Version4 && address.IsFqdn() {
 		tcpAddr, err := net.ResolveTCPAddr(network, address.String())
 		if err != nil {
@@ -184,6 +199,7 @@ func (c *Client) BindContext(ctx context.Context, address M.Socksaddr) (net.Conn
 	if err != nil {
 		return nil, err
 	}
+	defer setHandshakeDeadline(ctx, tcpConn)()
 	switch c.version {
 	case Version4, Version4A:
 		_, err = ClientHandshake4(tcpConn, socks4.CommandBind, address, c.username)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"time"
 
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
@@ -17,6 +18,19 @@ import (
 )
 
 var _ N.Dialer = (*Client)(nil)
+
+// 握手阶段不响应 ctx 取消，代理接受连接后不回包会一直阻塞，所以给握手设截止时间。
+const handshakeTimeout = 30 * time.Second
+
+// setHandshakeDeadline 设置握手截止时间（ctx 更早到期时以 ctx 为准），返回的函数用于清除它。
+func setHandshakeDeadline(ctx context.Context, conn net.Conn) func() {
+	deadline := time.Now().Add(handshakeTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	_ = conn.SetDeadline(deadline)
+	return func() { _ = conn.SetDeadline(time.Time{}) }
+}
 
 type Client struct {
 	dialer     N.Dialer
@@ -72,6 +86,7 @@ func (c *Client) DialContext(ctx context.Context, network string, destination M.
 	if err != nil {
 		return nil, err
 	}
+	defer setHandshakeDeadline(ctx, conn)()
 	request := &http.Request{
 		Method: http.MethodConnect,
 		Header: http.Header{
